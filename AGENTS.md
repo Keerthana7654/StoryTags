@@ -1,4 +1,4 @@
-# AGENTS.md - StoryTags
+# AGENTS.md — StoryTags
 
 Read this file fully before changing anything. If a rule here conflicts with a request, stop and ask.
 
