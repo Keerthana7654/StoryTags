@@ -54,7 +54,7 @@ docker compose config --quiet        # validate configuration
 docker compose up -d                 # Postgres + MinIO
 
 # web (run inside /web, Node 22.13+)
-npm install
+npm ci                               # install the locked dependencies
 npm run dev
 npm run lint
 npm run typecheck
