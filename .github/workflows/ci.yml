@@ -1,0 +1,51 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm install
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+          cache-dependency-path: api/pom.xml
+      - run: chmod +x mvnw
+      - name: Lint and typecheck Java sources and tests
+        run: ./mvnw --batch-mode --no-transfer-progress test-compile
+      - name: Run JUnit tests
+        run: ./mvnw --batch-mode --no-transfer-progress test
+      - name: Validate Compose configuration
+        working-directory: .
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+          export MINIO_ROOT_PASSWORD="$(openssl rand -hex 16)"
+          docker compose config --quiet
