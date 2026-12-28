@@ -1,4 +1,5 @@
 .env
+.storytags-blobs/
 .env.*
 !.env.example
 node_modules/

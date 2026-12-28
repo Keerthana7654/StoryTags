@@ -1,0 +1,774 @@
+openapi: 3.0.3
+info:
+  title: StoryTags API
+  version: 1.0.0-draft
+  description: |
+    Proposed HTTPS contract for the same-origin StoryTags PWA. This nine-operation
+    design replaces the earlier wire proposal in docs/03-architecture.md. One
+    anonymous owner credential can manage several tags. No account or login is
+    required. Losing that credential loses management access to all those tags.
+    The owner list cannot restore viewing keys.
+
+    **Flow.** Register the owner digest, reserve a draft with the bearer token,
+    save the owner and viewing credentials locally, then PUT each declared frame.
+    Uploads may arrive in any order. The last required PUT publishes automatically.
+    Only share after confirming PUBLISHED. The browser builds the viewing link
+    locally. Its fragment and the owner token must never appear in API URLs.
+
+    **Limits.** All limits are inclusive. The request target is at most 512 bytes,
+    request headers together at most 8192 bytes. Accept no query string or
+    compressed request. Only operations declaring a request body accept one.
+    JSON is strict UTF-8, at most 1024 bytes, with no duplicate or unknown fields.
+    Binary caps include all framing. Count actual bytes even for chunked streams.
+    Empty-body routes reject any content with 400. Use 413 for oversized bodies,
+    414 for long targets, 431 for excess headers and 415 for unsupported encodings
+    or media types. Return only application/problem+json on errors.
+
+    **Rate policy.** Each x-rate-limit gives request counts per rolling 60 seconds
+    per instance. Apply the method/template budget first, including failed attempts.
+    Also apply the tag budget for paths with a valid id, shared across blob kinds.
+    Both must admit the request. Bound limiter memory and isolate DELETE capacity.
+    On exhaustion return 429 with Retry-After in whole seconds, rounded up until
+    all applicable budgets permit a retry. Never use IPs or device identifiers.
+
+    **Lifecycle.** Database UTC time governs deadlines. Drafts become unavailable
+    at createdAt + 24 hours, even between sweeps. Published tags have no scheduled
+    expiry. No access-based extension, report or storage pressure can change this.
+    A disconnected device may retain an earlier copy after server deletion.
+
+    ## Server invariants
+
+    1. Accept only canonical identifiers, declared fields, methods and media types.
+       Enforce byte, rate and time limits before or during I/O. Never buffer an
+       unbounded request or forward an oversized response.
+    2. Keep only the owner token digest. Authenticate every owner operation and
+       bind each tag to exactly one owner. Never accept a digest as a bearer,
+       expose another owner's library, or use a viewing link to grant ownership.
+    3. Store story content only as opaque frames in private storage. Derive keys
+       solely as v1/{id}/{kind}.bin. Reject filenames, malformed frames and
+       undeclared kinds. The server can check declared kinds and sizes,
+       but cannot verify decryption, playback, consent or the 600-second limit.
+    4. Keep plaintext story text, media MIME types, viewing keys and owner secrets out of responses
+       and operational metadata. Disable body, URL, credential, IP and user-agent
+       logging at every layer. No analytics, cookies, third-party access or CORS
+       grants. Send Cache-Control: no-store and X-Content-Type-Options: nosniff
+       on every response. Only the client may explicitly save offline ciphertext.
+    5. Reserve maximum declared bytes atomically before admitting a draft. Count
+       draft bytes only in the reservation. Keep published usage plus outstanding
+       reservations within the deployment quota (proposed 750 MiB). Retain the
+       appropriate charge throughout cleanup. Reclaim unused registrations after
+       24 hours without tags. Never reclaim an owner with a remaining tag.
+    6. Serialize tag mutations. A slot is immutable. Compare stored length and
+       ciphertext digest on retry, including after an interrupted database commit.
+       Reconcile or reject orphan writes. Never replace different bytes.
+    7. Publish exactly once under lock after durable storage of meta, audio and
+       exactly the declared photo presence. Recheck state and deadline at commit,
+       reconcile quota to actual bytes and clear draftUntil atomically. Never
+       expose a partial manifest. Public operations require PUBLISHED.
+    8. At or past the deadline a draft cannot publish. Only overdue drafts expire.
+       Race expiry and publishing under the same lock. Never resurrect a tag or
+       reuse an id. Never infer deletion from an unavailable storage provider.
+    9. Commit DELETING before cleanup. Block new reads, uploads, scans and reports
+       immediately. Drain writers, remove all three possible blob keys including
+       orphan writes, verify absence, then atomically remove tag and dependent
+       rows and release quota. Retry cleanup at startup and every 15 minutes,
+       including overdue drafts. Reconcile late writes after the writer timeout.
+    10. Keep scans as atomic counts keyed only by tag and UTC date. Keep reports
+        separate, aggregated by tag and allowed category. No free text, identity,
+        personal data or automatic takedown. Neither operation may recreate rows
+        during deletion. Neither proves a unique listener or a verified complaint.
+
+    Reference: [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807.html).
+servers:
+  - url: /api/v1
+    description: Same HTTPS origin as the web app
+security:
+  - OwnerToken: []
+tags:
+  - name: Owners
+  - name: Tags
+  - name: Blobs
+  - name: Activity
+paths:
+  /owners:
+    post:
+      tags: [Owners]
+      operationId: registerOwner
+      summary: Register an anonymous owner digest
+      description: |
+        Generate an independent 32-byte random token in the browser. Send
+        only its SHA-256 digest in this request. Save the token locally.
+        Repeating the same digest is safe and grants no authority. Registration
+        never returns a bearer token. Register again if an unused record expired.
+      security: []
+      x-rate-limit: { perInstance: 6 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerRegistration'
+      responses:
+        '201':
+          description: Owner digest registered. Empty response.
+        '204':
+          description: Digest already registered. No change to credentials.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+  /tags:
+    post:
+      tags: [Tags]
+      operationId: createTag
+      summary: Reserve an unpublished tag
+      description: |
+        Bind a fresh random UUID to the authenticated owner. Reserve 10551296
+        bytes without a photo or 13697024 bytes with one. This POST creates a
+        new draft on each success. After a lost response check the owner list
+        before retrying. Never upload until local credentials are safely saved.
+      security: [{ OwnerToken: [] }]
+      x-rate-limit: { perInstance: 6 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTag'
+      responses:
+        '201':
+          description: Draft created. The photo declaration is immutable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Draft'
+              example:
+                id: '8c835a34-a001-4f95-b2ac-8bad14d012cd'
+                state: DRAFT
+                photo: false
+                createdAt: '2026-12-27T10:00:00Z'
+                draftUntil: '2026-12-28T10:00:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+  /tags/{id}/blobs/{kind}:
+    parameters:
+      - $ref: '#/components/parameters/TagId'
+      - $ref: '#/components/parameters/BlobKind'
+    put:
+      tags: [Blobs]
+      operationId: putBlob
+      summary: Store a frame and publish when complete
+      description: |
+        Accept one complete binary frame. Reject an undeclared photo, a
+        different overwrite or a write during cleanup with 409. After publication
+        only a byte-identical retry of an existing frame can succeed. Return the
+        current state even on retry so a lost final response is recoverable.
+        An expired draft returns 409 until removed, then 404.
+      security: [{ OwnerToken: [] }]
+      x-rate-limit: { perInstance: 30, perTag: 20 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              $ref: '#/components/schemas/Frame'
+      responses:
+        '204':
+          description: Frame confirmed. The response header gives the resulting state.
+          headers:
+            StoryTags-State:
+              required: true
+              description: PUBLISHED confirms the complete story is available.
+              schema:
+                type: string
+                enum: [DRAFT, PUBLISHED]
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+    get:
+      tags: [Blobs]
+      operationId: getBlob
+      summary: Fetch a published ciphertext frame
+      description: |
+        Return the complete frame with the exact length in the public manifest.
+        Ignore Range. A missing optional photo is unavailable. If a declared
+        frame is missing or inconsistent, fail closed with 503. Abort a stream
+        that fails after headers have been sent. Never substitute plaintext.
+      security: []
+      x-rate-limit: { perInstance: 360, perTag: 20 }
+      responses:
+        '200':
+          description: Complete, uncompressed encrypted frame.
+          content:
+            application/octet-stream:
+              schema:
+                $ref: '#/components/schemas/Frame'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+  /tags/{id}:
+    parameters:
+      - $ref: '#/components/parameters/TagId'
+    get:
+      tags: [Tags]
+      operationId: getTag
+      summary: Read a published manifest
+      description: |
+        Return only the framing version and exact ciphertext byte lengths.
+        A missing photo property means no photo was declared. The viewer uses
+        an authoritative 404 to purge its local cached copy.
+      security: []
+      x-rate-limit: { perInstance: 120, perTag: 20 }
+      responses:
+        '200':
+          description: Published and complete.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Manifest'
+              example:
+                v: 1
+                bytes: { meta: 360, audio: 4820192 }
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+    delete:
+      tags: [Tags]
+      operationId: deleteTag
+      summary: Withdraw a draft or published tag and remove its data
+      description: |
+        Allow cancellation of an incomplete draft and removal of a published
+        story even when media storage is down. Once withdrawal is durable,
+        return 202 if work remains. Repeat DELETE to check progress. Keep local
+        owner data until 204 or confirmed absence. A failure to commit withdrawal
+        returns 503. A completed deletion is irreversible.
+      security: [{ OwnerToken: [] }]
+      x-rate-limit: { perInstance: 60, perTag: 20 }
+      responses:
+        '202':
+          description: Access withdrawn. Cleanup is pending, including on repeat requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [state]
+                properties:
+                  state:
+                    type: string
+                    enum: [DELETING]
+        '204':
+          description: All tag data removed and quota released. Later requests return 404.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+  /tags/{id}/scan:
+    parameters:
+      - $ref: '#/components/parameters/TagId'
+    post:
+      tags: [Activity]
+      operationId: recordScan
+      summary: Increment the current UTC day’s playback count
+      description: |
+        The viewer should call once per page after the first successful
+        online playback start. Do not queue offline events or automatically
+        retry. Each accepted request increments the counter, including repeats.
+      security: []
+      x-rate-limit: { perInstance: 120, perTag: 20 }
+      responses:
+        '204':
+          description: The server added one to the current UTC bucket.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+  /tags/{id}/report:
+    parameters:
+      - $ref: '#/components/parameters/TagId'
+    post:
+      tags: [Activity]
+      operationId: reportTag
+      summary: Submit an anonymous category-only report
+      description: |
+        Accept only the category. Reject comments, URLs, credentials and
+        attachments. Each accepted request increments the category aggregate.
+        This does not change availability or grant access to the recording.
+      security: []
+      x-rate-limit: { perInstance: 12, perTag: 3 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Report'
+      responses:
+        '204':
+          description: Aggregate updated. No reporter record or ticket is created.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+  /owners/me/tags:
+    get:
+      tags: [Owners]
+      operationId: listOwnerTags
+      summary: List the authenticated owner’s tags and daily counts
+      description: |
+        Return up to 20 records ordered by canonical UUID ascending. Pass
+        nextAfter in StoryTags-After to continue exclusively after that id.
+        Omit nextAfter on the last page. Each call reads the current state.
+        Restart from the first page to see concurrent inserts before the cursor.
+        Include pending deletions. Treat overdue drafts as DELETING even before
+        the cleanup worker runs. Titles and keys remain local to the browser.
+      security: [{ OwnerToken: [] }]
+      x-rate-limit: { perInstance: 60 }
+      parameters:
+        - name: StoryTags-After
+          in: header
+          description: Exclusive pagination boundary from the preceding page.
+          required: false
+          schema:
+            $ref: '#/components/schemas/TagId'
+      responses:
+        '200':
+          description: Owner-scoped page, possibly empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerPage'
+              example:
+                items:
+                  - id: '8c835a34-a001-4f95-b2ac-8bad14d012cd'
+                    state: PUBLISHED
+                    publishedAt: '2026-12-27T10:05:30Z'
+                    days:
+                      - { day: '2026-12-27', count: 2 }
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+components:
+  securitySchemes:
+    OwnerToken:
+      type: http
+      scheme: bearer
+      bearerFormat: Opaque 32-byte token encoded as unpadded base64url
+      description: |
+        Require one Authorization header with Bearer followed by a canonical
+        43-character token. Decode strictly to 32 bytes and compute SHA-256
+        over those bytes. Use constant-time digest verification. Store only
+        the 32-byte digest at rest. Never return, log or persist raw tokens.
+        A credential covers all tags bound to its owner. A valid owner gets
+        404 for an absent tag and 401 for an existing tag owned by someone
+        else. Check ownership before disclosing state. Public routes ignore
+        bearer credentials. They never grant extra access. The token has no
+        scheduled expiry while registered and is independent of viewing keys.
+  parameters:
+    TagId:
+      in: path
+      name: id
+      required: true
+      description: Canonical lowercase tag identifier.
+      schema:
+        $ref: '#/components/schemas/TagId'
+    BlobKind:
+      in: path
+      name: kind
+      required: true
+      description: Literal slot name. Reject aliases, separators and unknown values.
+      schema:
+        type: string
+        enum: [meta, audio, photo]
+  schemas:
+    TagId:
+      type: string
+      format: uuid
+      description: Server-generated random UUIDv4, in lowercase with hyphens.
+      minLength: 36
+      maxLength: 36
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    UtcTime:
+      type: string
+      format: date-time
+      pattern: 'Z$'
+      description: RFC 3339 timestamp in UTC.
+    OwnerRegistration:
+      type: object
+      additionalProperties: false
+      required: [ownerDigest]
+      properties:
+        ownerDigest:
+          type: string
+          minLength: 43
+          maxLength: 43
+          pattern: '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
+          description: Canonical unpadded base64url of SHA-256 over the raw random token.
+    CreateTag:
+      type: object
+      additionalProperties: false
+      required: [photo]
+      properties:
+        photo:
+          type: boolean
+          description: True requires exactly one photo frame. False forbids it.
+      example: { photo: false }
+    Draft:
+      type: object
+      additionalProperties: false
+      required: [id, state, photo, createdAt, draftUntil]
+      properties:
+        id:
+          $ref: '#/components/schemas/TagId'
+        state:
+          type: string
+          enum: [DRAFT]
+        photo:
+          type: boolean
+        createdAt:
+          $ref: '#/components/schemas/UtcTime'
+        draftUntil:
+          $ref: '#/components/schemas/UtcTime'
+    Frame:
+      type: string
+      format: binary
+      description: |
+        Raw bytes, never multipart or base64. A random 12-byte IV precedes
+        at least one ciphertext byte and a 16-byte AES-256-GCM tag.
+        Use a fresh key per draft and a new random IV per encryption.
+        Only the browser authenticates the canonical lowercase UUID and kind
+        with UTF-8 AAD {id}:{kind}. The server never gets the key.
+        The manifest carries the format version separately.
+        Stream opaque ciphertext. Only the size and declared kind are checked
+        for content validation. Count all bytes, including the IV and tag.
+        Total length must be at least 29 bytes and at most 65536 for meta,
+        10485760 for audio or 3145728 for photo, in either direction.
+      x-min-bytes: 29
+      x-max-bytes-by-kind: { meta: 65536, audio: 10485760, photo: 3145728 }
+    Manifest:
+      type: object
+      additionalProperties: false
+      required: [v, bytes]
+      properties:
+        v:
+          type: integer
+          enum: [1]
+        bytes:
+          type: object
+          additionalProperties: false
+          required: [meta, audio]
+          properties:
+            meta: { type: integer, minimum: 29, maximum: 65536 }
+            audio: { type: integer, minimum: 29, maximum: 10485760 }
+            photo: { type: integer, minimum: 29, maximum: 3145728 }
+    Report:
+      type: object
+      additionalProperties: false
+      required: [category]
+      properties:
+        category:
+          type: string
+          enum: [abuse, privacy, rights, other]
+      example: { category: privacy }
+    DailyCount:
+      type: object
+      additionalProperties: false
+      required: [day, count]
+      properties:
+        day:
+          type: string
+          format: date
+          description: UTC calendar date determined by the server.
+        count:
+          type: integer
+          format: int64
+          minimum: 0
+    PublishedEntry:
+      type: object
+      additionalProperties: false
+      required: [id, state, publishedAt, days]
+      properties:
+        id:
+          $ref: '#/components/schemas/TagId'
+        state:
+          type: string
+          enum: [PUBLISHED]
+        publishedAt:
+          $ref: '#/components/schemas/UtcTime'
+        days:
+          type: array
+          description: |
+            Today and the preceding 29 UTC days, newest first. At most one
+            bucket per date. Missing dates in this window mean zero.
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/DailyCount'
+    DeletingEntry:
+      type: object
+      additionalProperties: false
+      required: [id, state]
+      properties:
+        id:
+          $ref: '#/components/schemas/TagId'
+        state:
+          type: string
+          enum: [DELETING]
+    OwnerPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/Draft'
+              - $ref: '#/components/schemas/PublishedEntry'
+              - $ref: '#/components/schemas/DeletingEntry'
+        nextAfter:
+          $ref: '#/components/schemas/TagId'
+    Problem:
+      type: object
+      description: |
+        Minimal RFC 7807 profile. The status must equal the HTTP status.
+        The title is its fixed English reason phrase. Never echo input,
+        request paths, credentials, exception text or storage details.
+        Omit detail, instance and extensions.
+      additionalProperties: false
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          enum: ['about:blank']
+        title:
+          type: string
+          minLength: 1
+          maxLength: 80
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+  responses:
+    InvalidRequest:
+      description: Malformed input, disallowed body or query, invalid identifier, schema or frame.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Bad Request', status: 400 }
+    Unauthorized:
+      description: Missing, invalid, unknown or non-owning credential. Same body in all cases.
+      headers:
+        WWW-Authenticate:
+          required: true
+          description: Bearer challenge without any credential details.
+          schema: { type: string, enum: ['Bearer realm="StoryTags"'] }
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Unauthorized', status: 401 }
+    Unavailable:
+      description: Absent tag or blob, or a tag unavailable to public operations. Do not reveal its state.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Not Found', status: 404 }
+    Conflict:
+      description: Immutable data, declaration mismatch, expired draft or state conflict.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Conflict', status: 409 }
+    TooLarge:
+      description: Actual or declared size exceeds the applicable body limit.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Payload Too Large', status: 413 }
+    TargetTooLong:
+      description: Request target exceeds 512 bytes.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'URI Too Long', status: 414 }
+    UnsupportedMedia:
+      description: Wrong media type or unsupported request encoding.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Unsupported Media Type', status: 415 }
+    RateLimited:
+      description: An applicable rate budget is exhausted.
+      headers:
+        Retry-After:
+          required: true
+          description: Minimum delay in seconds before retrying.
+          schema: { type: integer, minimum: 1, maximum: 60 }
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Too Many Requests', status: 429 }
+    HeadersTooLarge:
+      description: Combined request headers exceed 8192 bytes.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Request Header Fields Too Large', status: 431 }
+    ServiceUnavailable:
+      description: Capacity exhausted, database or storage unavailable, or integrity check failed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Service Unavailable', status: 503 }
+    OtherProblem:
+      description: Any other HTTP error, including method errors and unexpected server failures.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example: { type: 'about:blank', title: 'Internal Server Error', status: 500 }

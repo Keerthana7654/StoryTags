@@ -1,4 +1,7 @@
 spring:
+  servlet:
+    multipart:
+      enabled: false
   application:
     name: storytags-api
   config:
@@ -11,3 +14,14 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+
+server:
+  address: 127.0.0.1
+  max-http-request-header-size: 16KB
+  tomcat:
+    accesslog:
+      enabled: false
+
+storytags:
+  storage: ${STORYTAGS_STORAGE:local}
+  directory: ${STORYTAGS_BLOB_DIR:./.storytags-blobs}

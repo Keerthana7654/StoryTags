@@ -66,7 +66,8 @@ npm run test:e2e                     # Playwright Chromium at 320, 375, 768 and 
 # api (run inside /api, JDK 21, use .\mvnw.cmd on Windows)
 ./mvnw spring-boot:run
 ./mvnw test-compile                  # javac lint and typecheck, including tests
-./mvnw test                          # JUnit smoke test, no Docker required
+./mvnw test                          # includes PostgreSQL Testcontainers, Docker required
+./mvnw test "-Dtest=FrameStreamTest,LocalBlobStoreTest,BlobHttpTest,StoryTagsApplicationTest"  # no Docker
 ```
 Before saying a task is done, run lint, typecheck and the relevant tests, and report the results.
 
