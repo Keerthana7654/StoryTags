@@ -64,7 +64,7 @@ class LocalBlobStoreTest {
         store.create(audio, new ByteArrayInputStream(new byte[30]), 30);
         store.create(other, new ByteArrayInputStream(new byte[31]), 31);
         doThrow(new IOException("Transient error")).doCallRealMethod().when(store).delete(audio);
-        var cleanup = new Cleanup(tags, db, store, tx);
+        var cleanup = new Cleanup(tags, db, store, tx, java.time.Clock.systemUTC());
         assertFalse(cleanup.delete(owner, id));
         verify(db, never()).update("delete from tags where id=?", id);
         assertTrue(cleanup.delete(owner, id));

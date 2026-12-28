@@ -5,6 +5,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.time.Clock;
 import java.util.Arrays;
 import java.util.List;
 import org.springframework.context.annotation.Bean;
@@ -23,12 +24,17 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Configuration(proxyBeanMethods = false)
 class ApiSecurity {
     @Bean
+    Clock rateClock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
     RequestRejectedHandler rejectedRequest() {
         return (request, response, reason) -> Problems.write(response, 400);
     }
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, Owners owners) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, Owners owners, RateLimits limits) throws Exception {
         return http
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(c -> c.disable())
@@ -43,7 +49,7 @@ class ApiSecurity {
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint((req, res, ex) -> Problems.write(res, 401))
                         .accessDeniedHandler((req, res, ex) -> Problems.write(res, 401)))
-                .addFilterBefore(new OwnerFilter(owners), AnonymousAuthenticationFilter.class)
+                .addFilterBefore(new OwnerFilter(owners, limits), AnonymousAuthenticationFilter.class)
                 .build();
     }
 
@@ -59,8 +65,11 @@ class ApiSecurity {
     private static final class OwnerFilter extends OncePerRequestFilter {
         private final Owners owners;
 
-        OwnerFilter(Owners owners) {
+        private final RateLimits limits;
+
+        OwnerFilter(Owners owners, RateLimits limits) {
             this.owners = owners;
+            this.limits = limits;
         }
 
         @Override
@@ -68,10 +77,11 @@ class ApiSecurity {
                 throws ServletException, IOException {
             Problems.headers(response);
             try {
+                limits.check(request);
                 Inputs.checkRequest(request);
                 if (needsOwner(request)) authenticate(request);
             } catch (ApiFailure failure) {
-                Problems.write(response, failure.status);
+                Problems.write(response, failure);
                 return;
             } catch (DataAccessException | org.springframework.transaction.TransactionException unavailable) {
                 Problems.write(response, 503);

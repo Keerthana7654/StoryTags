@@ -129,6 +129,7 @@ class TagService {
     @Transactional
     public void report(UUID id, String category) {
         if (!lock(id).published()) throw new ApiFailure(404);
+        db.update("update tags set needs_review=true where id=? and not needs_review", id);
         db.update("""
                 insert into reports values (?, ?, 1)
                 on conflict(tag_id,category) do update set total=reports.total+1

@@ -78,6 +78,10 @@ final class Inputs {
     }
 
     static JsonNode field(HttpServletRequest request, String name) {
+        return fields(request, name).get(name);
+    }
+
+    static JsonNode fields(HttpServletRequest request, String... names) {
         requireMediaType(request, MediaType.APPLICATION_JSON);
         if (request.getContentLengthLong() > 1024) throw new ApiFailure(413);
         try {
@@ -85,10 +89,13 @@ final class Inputs {
             if (bytes.length > 1024) throw new ApiFailure(413);
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
             JsonNode root = JSON.readTree(text);
-            if (root == null || !root.isObject() || root.size() != 1 || !root.hasNonNull(name)) {
+            if (root == null || !root.isObject() || root.size() != names.length) {
                 throw new ApiFailure(400);
             }
-            return root.get(name);
+            for (String name : names) {
+                if (!root.hasNonNull(name)) throw new ApiFailure(400);
+            }
+            return root;
         } catch (IOException invalid) {
             throw new ApiFailure(400);
         }

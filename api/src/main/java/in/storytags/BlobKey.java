@@ -24,10 +24,12 @@ record BlobKey(UUID id, Kind kind) {
         }
     }
 
+    static boolean isCanonical(String value) {
+        return value != null && value.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
+    }
+
     static UUID parseId(String value) {
-        if (!value.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")) {
-            throw new ApiFailure(400);
-        }
+        if (!isCanonical(value)) throw new ApiFailure(400);
         return UUID.fromString(value);
     }
 

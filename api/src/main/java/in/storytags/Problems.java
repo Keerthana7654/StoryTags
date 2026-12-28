@@ -18,8 +18,11 @@ class Problems {
             // A truncated response must not be completed with a JSON error body.
             throw new IOException("Transfer interrupted");
         }
+        if (error instanceof ApiFailure failure) {
+            write(response, failure);
+            return;
+        }
         int status = switch (error) {
-            case ApiFailure failure -> failure.status;
             case DataAccessException ignored -> 503;
             case TransactionException ignored -> 503;
             case IOException ignored -> 503;
@@ -32,6 +35,11 @@ class Problems {
     static void headers(HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");
+    }
+
+    static void write(HttpServletResponse response, ApiFailure failure) throws IOException {
+        if (failure.retryAfter > 0) response.setIntHeader("Retry-After", failure.retryAfter);
+        write(response, failure.status);
     }
 
     static void write(HttpServletResponse response, int status) throws IOException {

@@ -27,12 +27,14 @@ class ApiController {
     private final TagService tags;
     private final BlobService blobs;
     private final Cleanup cleanup;
+    private final RateLimits limits;
 
-    ApiController(Owners owners, TagService tags, BlobService blobs, Cleanup cleanup) {
+    ApiController(Owners owners, TagService tags, BlobService blobs, Cleanup cleanup, RateLimits limits) {
         this.owners = owners;
         this.tags = tags;
         this.blobs = blobs;
         this.cleanup = cleanup;
+        this.limits = limits;
     }
 
     @PostMapping("/owners")
@@ -95,8 +97,20 @@ class ApiController {
     @PostMapping("/tags/{id}/report")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void report(@PathVariable String id, HttpServletRequest request) {
-        String category = Inputs.field(request, "category").textValue();
+        report(BlobKey.parseId(id), Inputs.field(request, "category").textValue());
+    }
+
+    @PostMapping("/report")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void report(HttpServletRequest request) {
+        var fields = Inputs.fields(request, "tagId", "category");
+        UUID id = BlobKey.parseId(fields.get("tagId").textValue());
+        limits.checkReportTag(request, id);
+        report(id, fields.get("category").textValue());
+    }
+
+    private void report(UUID id, String category) {
         if (category == null || !CATEGORIES.contains(category)) throw new ApiFailure(400);
-        tags.report(BlobKey.parseId(id), category);
+        tags.report(id, category);
     }
 }

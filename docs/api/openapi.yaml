@@ -3,8 +3,7 @@ info:
   title: StoryTags API
   version: 1.0.0-draft
   description: |
-    Proposed HTTPS contract for the same-origin StoryTags PWA. This nine-operation
-    design replaces the earlier wire proposal in docs/03-architecture.md. One
+    HTTPS contract for the same-origin StoryTags PWA. One
     anonymous owner credential can manage several tags. No account or login is
     required. Losing that credential loses management access to all those tags.
     The owner list cannot restore viewing keys.
@@ -24,12 +23,14 @@ info:
     414 for long targets, 431 for excess headers and 415 for unsupported encodings
     or media types. Return only application/problem+json on errors.
 
-    **Rate policy.** Each x-rate-limit gives request counts per rolling 60 seconds
-    per instance. Apply the method/template budget first, including failed attempts.
-    Also apply the tag budget for paths with a valid id, shared across blob kinds.
-    Both must admit the request. Bound limiter memory and isolate DELETE capacity.
-    On exhaustion return 429 with Retry-After in whole seconds, rounded up until
-    all applicable budgets permit a retry. Never use IPs or device identifiers.
+    **Rate policy.** For each client address on each instance, count requests
+    over a rolling 60 seconds. Charge the route before validation and authentication.
+    Also apply perTag limits per client and canonical tag, shared across blob kinds.
+    Both report paths share both limits. DELETE has independent capacity.
+    Return 429 with Retry-After in whole seconds rounded up. Use only the transport
+    peer, ignoring forwarded headers. Keep process-keyed digests only in bounded
+    in-memory buckets. Discard idle buckets and never persist or log addresses,
+    digests or device identifiers.
 
     **Lifecycle.** Database UTC time governs deadlines. Drafts become unavailable
     at createdAt + 24 hours, even between sweeps. Published tags have no scheduled
@@ -71,7 +72,7 @@ info:
     9. Commit DELETING before cleanup. Block new reads, uploads, scans and reports
        immediately. Drain writers, remove all three possible blob keys including
        orphan writes, verify absence, then atomically remove tag and dependent
-       rows and release quota. Retry cleanup at startup and every 15 minutes,
+       rows and release quota. Retry cleanup at startup and hourly,
        including overdue drafts. Reconcile late writes after the writer timeout.
     10. Keep scans as atomic counts keyed only by tag and UTC date. Keep reports
         separate, aggregated by tag and allowed category. No free text, identity,
@@ -101,7 +102,7 @@ paths:
         Repeating the same digest is safe and grants no authority. Registration
         never returns a bearer token. Register again if an unused record expired.
       security: []
-      x-rate-limit: { perInstance: 6 }
+      x-rate-limit: { perIp: 6 }
       requestBody:
         required: true
         content:
@@ -141,7 +142,7 @@ paths:
         new draft on each success. After a lost response check the owner list
         before retrying. Never upload until local credentials are safely saved.
       security: [{ OwnerToken: [] }]
-      x-rate-limit: { perInstance: 6 }
+      x-rate-limit: { perIp: 6 }
       requestBody:
         required: true
         content:
@@ -195,7 +196,7 @@ paths:
         current state even on retry so a lost final response is recoverable.
         An expired draft returns 409 until removed, then 404.
       security: [{ OwnerToken: [] }]
-      x-rate-limit: { perInstance: 30, perTag: 20 }
+      x-rate-limit: { perIp: 30, perTag: 20 }
       requestBody:
         required: true
         content:
@@ -245,7 +246,7 @@ paths:
         frame is missing or inconsistent, fail closed with 503. Abort a stream
         that fails after headers have been sent. Never substitute plaintext.
       security: []
-      x-rate-limit: { perInstance: 360, perTag: 20 }
+      x-rate-limit: { perIp: 360, perTag: 20 }
       responses:
         '200':
           description: Complete, uncompressed encrypted frame.
@@ -282,7 +283,7 @@ paths:
         A missing photo property means no photo was declared. The viewer uses
         an authoritative 404 to purge its local cached copy.
       security: []
-      x-rate-limit: { perInstance: 120, perTag: 20 }
+      x-rate-limit: { perIp: 120, perTag: 20 }
       responses:
         '200':
           description: Published and complete.
@@ -321,7 +322,7 @@ paths:
         owner data until 204 or confirmed absence. A failure to commit withdrawal
         returns 503. A completed deletion is irreversible.
       security: [{ OwnerToken: [] }]
-      x-rate-limit: { perInstance: 60, perTag: 20 }
+      x-rate-limit: { perIp: 60, perTag: 20 }
       responses:
         '202':
           description: Access withdrawn. Cleanup is pending, including on repeat requests.
@@ -368,7 +369,7 @@ paths:
         online playback start. Do not queue offline events or automatically
         retry. Each accepted request increments the counter, including repeats.
       security: []
-      x-rate-limit: { perInstance: 120, perTag: 20 }
+      x-rate-limit: { perIp: 120, perTag: 20 }
       responses:
         '204':
           description: The server added one to the current UTC bucket.
@@ -401,7 +402,7 @@ paths:
         attachments. Each accepted request increments the category aggregate.
         This does not change availability or grant access to the recording.
       security: []
-      x-rate-limit: { perInstance: 12, perTag: 3 }
+      x-rate-limit: { perIp: 12, perTag: 3 }
       requestBody:
         required: true
         content:
@@ -410,7 +411,46 @@ paths:
               $ref: '#/components/schemas/Report'
       responses:
         '204':
-          description: Aggregate updated. No reporter record or ticket is created.
+          description: Tag flagged for review and category count incremented. Availability is unchanged.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '414':
+          $ref: '#/components/responses/TargetTooLong'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '431':
+          $ref: '#/components/responses/HeadersTooLarge'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherProblem'
+
+  /report:
+    post:
+      tags: [Activity]
+      operationId: reportByTagId
+      summary: Submit an anonymous category-only report
+      description: |
+        Accept only tagId and category. Reject comments, URLs, credentials and
+        attachments. Each accepted request increments the category aggregate.
+        This does not change availability or grant access to the recording.
+      security: []
+      x-rate-limit: { perIp: 12, perTag: 3 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportWithTag'
+      responses:
+        '204':
+          description: Tag flagged for review and category count incremented. Availability is unchanged.
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '404':
@@ -443,7 +483,7 @@ paths:
         Include pending deletions. Treat overdue drafts as DELETING even before
         the cleanup worker runs. Titles and keys remain local to the browser.
       security: [{ OwnerToken: [] }]
-      x-rate-limit: { perInstance: 60 }
+      x-rate-limit: { perIp: 60 }
       parameters:
         - name: StoryTags-After
           in: header
@@ -595,14 +635,25 @@ components:
             meta: { type: integer, minimum: 29, maximum: 65536 }
             audio: { type: integer, minimum: 29, maximum: 10485760 }
             photo: { type: integer, minimum: 29, maximum: 3145728 }
+    ReportWithTag:
+      type: object
+      additionalProperties: false
+      required: [tagId, category]
+      properties:
+        tagId:
+          $ref: '#/components/schemas/TagId'
+        category:
+          $ref: '#/components/schemas/ReportCategory'
+    ReportCategory:
+      type: string
+      enum: [abuse, privacy, rights, other]
     Report:
       type: object
       additionalProperties: false
       required: [category]
       properties:
         category:
-          type: string
-          enum: [abuse, privacy, rights, other]
+          $ref: '#/components/schemas/ReportCategory'
       example: { category: privacy }
     DailyCount:
       type: object

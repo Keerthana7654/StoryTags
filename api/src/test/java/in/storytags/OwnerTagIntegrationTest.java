@@ -10,9 +10,14 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -20,10 +25,13 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"storytags.storage=memory", "storytags.sweep=false"})
@@ -44,6 +52,17 @@ class OwnerTagIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired BlobStore store;
     @Autowired Cleanup cleanup;
+    @Autowired TagService tags;
+    @Autowired PlatformTransactionManager transactions;
+    @MockitoBean(name = "rateClock") Clock rateClock;
+    private static final AtomicLong TIME = new AtomicLong();
+
+    @BeforeEach
+    void startFreshWindow() {
+        TIME.addAndGet(60_000);
+        when(rateClock.millis()).thenAnswer(call -> TIME.get());
+    }
+
     private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     private static final String BINARY = "application/octet-stream";
     private static final String JSON = "application/json";
@@ -127,7 +146,17 @@ class OwnerTagIntegrationTest {
             assertEquals(BINARY, response.headers().firstValue("Content-Type").orElseThrow());
         }
         send(request(tag + "/scan", null).POST(BodyPublishers.noBody()), 204);
+        assertFalse(db.queryForObject("select needs_review from tags where id=?", Boolean.class, id));
         send(post(tag + "/report", null, "{\"category\":\"rights\"}"), 204);
+        assertTrue(db.queryForObject("select needs_review from tags where id=?", Boolean.class, id));
+        String complaint = json.writeValueAsString(java.util.Map.of("tagId", id, "category", "rights"));
+        send(post("/report", null, complaint), 204);
+        send(post("/report", null, complaint), 204);
+        var blocked = send(post(tag + "/report", null, "{\"category\":\"rights\"}"), 429);
+        assertEquals("60", blocked.headers().firstValue("Retry-After").orElseThrow());
+        assertEquals(3, db.queryForObject("select total from reports where tag_id=? and category='rights'",
+                Integer.class, id));
+        assertEquals(manifest, json.readTree(send(request(tag, null), 200).body()));
         var page = json.readTree(send(request("/owners/me/tags", token), 200).body());
         assertEquals(1, page.at("/items/0/days/0/count").asInt());
         send(request(tag, token).DELETE(), 204);
@@ -182,16 +211,55 @@ class OwnerTagIntegrationTest {
         send(request("/tags/not-a-uuid", null), 400);
         send(request("/tags/not-a-uuid", token).DELETE(), 400);
         send(request(tag + "?x=1", null), 400);
+        TIME.addAndGet(60_000);
         for (String body : new String[] {"{}", "{\"photo\":1}", "{\"photo\":false,\"extra\":1}",
                 "{\"photo\":true,\"photo\":false}", "{\"photo\":false} {}"}) {
             send(post("/tags", token, body), 400);
         }
         send(post(tag + "/report", null, "{\"category\":\"invalid\"}"), 400);
+        String report = "{\"tagId\":\"" + tag.substring(6) + "\",\"category\":\"privacy\"}";
+        send(post("/report", null, report), 404);
+        send(post("/report", null, report.replace("privacy", "invalid")), 400);
+        send(post("/report", null, report.replace("}", ",\"text\":\"extra\"}")), 400);
+        send(post("/report", null, report.replace(tag.substring(6), "invalid")), 400);
+        send(post("/report", null, "x".repeat(1025)), 413);
+        assertFalse(db.queryForObject("select needs_review from tags where id=?", Boolean.class,
+                UUID.fromString(tag.substring(6))));
         send(post(tag + "/scan", null, "{}"), 400);
         send(request(tag + "/blobs/meta", token).header("Content-Type", JSON)
                 .PUT(BodyPublishers.ofString("{}")), 415);
         assertTrue(json.readTree(send(request("/owners/me/tags", other), 200).body()).path("items").isEmpty());
         send(request(tag, token), 404);
+    }
+
+    @Test
+    void hourlySweepDeletesOnlyDueDraftsAtTheDeadlineAndReleasesTheirQuotaOnce() throws Exception {
+        String token = owner();
+        String draft = draft(token, true);
+        UUID id = UUID.fromString(draft.substring(6));
+        var key = new BlobKey(id, BlobKey.Kind.audio);
+        put(draft, "audio", token, new byte[48], 204, "DRAFT");
+        String live = draft(token, false);
+        put(live, "audio", token, new byte[48], 204, "DRAFT");
+        put(live, "meta", token, new byte[48], 204, "PUBLISHED");
+        String later = draft(token, false);
+        var deadline = db.queryForObject("select clock_timestamp()", Timestamp.class).toInstant();
+        db.update("update tags set draft_until=? where id=?", Timestamp.from(deadline), id);
+        long before = db.queryForObject("select used_bytes from quota", Long.class);
+        long charge = db.queryForObject("select charge from tags where id=?", Long.class, id);
+        new Cleanup(tags, db, store, transactions, Clock.fixed(deadline.minusMillis(1), ZoneOffset.UTC)).sweep();
+        try (var object = store.open(key).orElseThrow()) {
+            assertEquals(48, object.length());
+        }
+        var job = new Cleanup(tags, db, store, transactions, Clock.fixed(deadline, ZoneOffset.UTC));
+        job.sweep();
+        job.sweep();
+        assertTrue(store.open(key).isEmpty());
+        assertEquals(0, db.queryForObject("select count(*) from tags where id=?", Integer.class, id));
+        assertEquals(0, db.queryForObject("select count(*) from blobs where tag_id=?", Integer.class, id));
+        assertEquals(before - charge, db.queryForObject("select used_bytes from quota", Long.class));
+        send(request(live, null), 200);
+        put(later, "meta", token, new byte[48], 204, "DRAFT");
     }
 
     @Test

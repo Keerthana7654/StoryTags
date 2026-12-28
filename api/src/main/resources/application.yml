@@ -16,6 +16,7 @@ spring:
       ddl-auto: validate
 
 server:
+  forward-headers-strategy: none
   address: 127.0.0.1
   max-http-request-header-size: 16KB
   tomcat:
