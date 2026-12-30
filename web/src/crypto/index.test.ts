@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import {
+  newOwnerToken,
+  ownerDigest,
   blobAad,
   decryptBlob,
   encryptBlob,
@@ -101,4 +103,12 @@ test('reject missing or ambiguous associated data before encryption', async () =
   for (const invalid of ['', ':audio', id + ':', id + ':unknown', id + ':audio:meta']) {
     await assert.rejects(encryptBlob(sample, key, invalid), TypeError)
   }
+})
+
+test('independent owner tokens use canonical base64url and SHA-256 of raw bytes', async () => {
+  const first = newOwnerToken()
+  assert.match(first, /^[A-Za-z0-9_-]{43}$/)
+  assert.notEqual(first, newOwnerToken())
+  assert.equal(await ownerDigest('A'.repeat(43)), 'Zmh6rfhivXdsj8GLjp-OIAiXFIVu4jOzkCpZHQ1fKSU')
+  await assert.rejects(ownerDigest('bad-token'))
 })
