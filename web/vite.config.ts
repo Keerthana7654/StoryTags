@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config'
 import en from './src/i18n/en.json'
 
 export default defineConfig({
+  server: { proxy: { '/api/v1': 'http://127.0.0.1:8080' } },
   plugins: [
     react(),
     VitePWA({
