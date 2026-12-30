@@ -62,6 +62,7 @@ npm test                             # Vitest
 npm run build                        # production bundle and service worker
 npx playwright install chromium      # once before browser tests
 npm run test:e2e                     # Playwright Chromium at 320, 375, 768 and 1280px
+# CI also sets STORYTAGS_LIVE_API=1 with a disposable API on port 8080 for real publication tests.
 
 # api (run inside /api, JDK 21, use .\mvnw.cmd on Windows)
 ./mvnw spring-boot:run

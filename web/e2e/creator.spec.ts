@@ -184,3 +184,33 @@ test('microphone denial keeps the chosen question and allows retry', async ({ pa
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
   await fits(page)
 })
+
+if (process.env.STORYTAGS_LIVE_API === '1') {
+  test('publish without a photo through Spring Boot and play from PostgreSQL-backed data', async ({ page, browser }, info) => {
+    test.setTimeout(65000)
+    await page.goto('/')
+    await page.getByLabel('Story title').fill('A live test story')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByLabel('No prompt').check()
+    await page.getByRole('checkbox').check()
+    await page.getByRole('button', { name: 'Start recording' }).click()
+    await expect(page.getByText('00:02', { exact: false })).toBeVisible({ timeout: 12000 })
+    await page.getByRole('button', { name: 'Finish' }).click()
+    await page.getByRole('button', { name: 'Publish story' }).click()
+    await expect(page.getByRole('heading', { name: 'Your story is ready' })).toBeVisible({ timeout: 15000 })
+    const link = new URL(await page.getByLabel('Story link').inputValue())
+    const reader = await browser.newContext({
+      viewport: page.viewportSize(), hasTouch: info.project.use.hasTouch, isMobile: info.project.use.isMobile,
+    })
+    try {
+      const fresh = await reader.newPage()
+      await fresh.addInitScript(hash => history.replaceState(null, '', location.pathname + hash), link.hash)
+      await fresh.goto(link.origin + link.pathname)
+      await expect(fresh.getByRole('heading', { name: 'A live test story' })).toBeVisible()
+      const play = fresh.getByRole('button', { name: 'Play story' })
+      if (info.project.use.hasTouch) await play.tap()
+      else await play.click()
+      await expect.poll(() => fresh.locator('audio').evaluate(el => (el as HTMLAudioElement).currentTime)).toBeGreaterThan(0)
+    } finally { await reader.close() }
+  })
+}

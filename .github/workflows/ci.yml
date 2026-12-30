@@ -24,7 +24,23 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+          cache-dependency-path: api/pom.xml
+      - name: Exercise the wizard with a disposable API and database
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+          export MINIO_ROOT_PASSWORD="$(openssl rand -hex 16)"
+          docker compose -f ../docker-compose.yml up -d --wait postgres
+          (cd ../api && bash mvnw -B -ntp -DskipTests package)
+          java -jar ../api/target/*.jar > "$RUNNER_TEMP/storytags-api.log" 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          curl -sS --retry-connrefused --retry 20 --retry-delay 2 -o /dev/null http://127.0.0.1:8080/api/v1/tags/invalid
+          STORYTAGS_LIVE_API=1 npm run test:e2e
 
   api:
     runs-on: ubuntu-latest
