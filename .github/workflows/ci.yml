@@ -6,6 +6,32 @@ permissions:
   contents: read
 
 jobs:
+  creator-audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check creator package advisories and compatible resolutions
+        run: |
+          npm audit --json > ../audit.json || test "$?" = 1
+          node -e "for(const [name,x] of Object.entries(require('../audit.json').vulnerabilities)) console.log('AUDIT',name,x.severity,x.range,x.fixAvailable,x.via.map(a=>a.title||a))"
+          cp package-lock.json ../previous-lock.json
+          npm audit fix --ignore-scripts --package-lock-only --no-fund || test "$?" = 1
+          node <<'NODE'
+          const before = require('../previous-lock.json').packages
+          const after = require('./package-lock.json').packages
+          for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+            if (JSON.stringify(before[name]) !== JSON.stringify(after[name])) {
+              console.log('LOCKENTRY ' + JSON.stringify([name, after[name] ?? null]))
+            }
+          }
+          console.log('LOCKCOUNT ' + Object.keys(after).length)
+          NODE
   web:
     runs-on: ubuntu-latest
     defaults:
