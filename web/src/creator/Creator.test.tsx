@@ -43,6 +43,8 @@ test('details survive navigation and consent gates a nonempty custom question', 
 })
 
 test('picks a supported format or lets the recorder negotiate', () => {
+  expect(pickType(() => true)).toBe('audio/webm;codecs=opus')
+  expect(pickType(type => type.startsWith('audio/mp4'))).toBe('audio/mp4;codecs=mp4a.40.2')
   expect(pickType(type => type === 'audio/webm')).toBe('audio/webm')
   expect(pickType(() => false)).toBeUndefined()
 })

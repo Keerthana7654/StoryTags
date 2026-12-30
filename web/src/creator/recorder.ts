@@ -10,7 +10,7 @@ export function formatTime(ms: number) {
 }
 
 export function pickType(supported: (type: string) => boolean) {
-  return ['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/webm',
+  return ['audio/webm;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/webm', 'audio/mp4',
     'audio/ogg;codecs=opus', 'audio/ogg'].find(supported)
 }
 

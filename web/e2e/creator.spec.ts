@@ -131,7 +131,8 @@ test('record, recover, publish ciphertext, print and listen in a fresh browser',
   const contents = sheet.getPage(0).node.Contents()
   if (!(contents instanceof PDFArray)) throw new Error('Missing sticker sheet content')
   const operators = contents.asArray().map(ref => {
-    const stream = sheet.context.lookup(ref, PDFRawStream)
+    const stream = sheet.context.lookup(ref)
+    if (!(stream instanceof PDFRawStream)) throw new Error('Missing PDF drawing stream')
     return inflateSync(stream.getContents()).toString('ascii')
   }).join('\n')
   // A filled PDF rectangle after drawing an image would hide the QR code.
