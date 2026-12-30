@@ -18,10 +18,10 @@ jobs:
           node-version: 22
       - name: Check creator package advisories and compatible resolutions
         run: |
+          cp package-lock.json ../previous-lock.json
+          npm install --package-lock-only --ignore-scripts --no-fund --no-audit
           npm audit --json > ../audit.json || test "$?" = 1
           node -e "for(const [name,x] of Object.entries(require('../audit.json').vulnerabilities)) console.log('AUDIT',name,x.severity,x.range,x.fixAvailable,x.via.map(a=>a.title||a))"
-          cp package-lock.json ../previous-lock.json
-          npm audit fix --ignore-scripts --package-lock-only --no-fund || test "$?" = 1
           node <<'NODE'
           const before = require('../previous-lock.json').packages
           const after = require('./package-lock.json').packages
@@ -44,6 +44,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - run: npm install --package-lock-only --ignore-scripts --no-fund --no-audit
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
