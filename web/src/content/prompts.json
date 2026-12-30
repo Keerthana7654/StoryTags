@@ -1,0 +1,17 @@
+{
+  "en": {
+    "questions": ["What is your first memory of this object?", "Who does it remind you of?", "Where did it belong in your home?"]
+  },
+  "kn": {
+    "needsReview": true,
+    "questions": ["ಈ ವಸ್ತುವಿನ ಬಗ್ಗೆ ನಿಮ್ಮ ಮೊದಲ ನೆನಪು ಯಾವುದು?", "ಇದು ನಿಮಗೆ ಯಾರನ್ನು ನೆನಪಿಸುತ್ತದೆ?", "ನಿಮ್ಮ ಮನೆಯಲ್ಲಿ ಇದನ್ನು ಎಲ್ಲಿ ಇಡುತ್ತಿದ್ದರು?"]
+  },
+  "hi": {
+    "needsReview": true,
+    "questions": ["इस चीज़ से जुड़ी आपकी पहली याद क्या है?", "इसे देखकर आपको किसकी याद आती है?", "आपके घर में इसे कहाँ रखा जाता था?"]
+  },
+  "ar": {
+    "needsReview": true,
+    "questions": ["ما أول ذكرى لك مع هذا الشيء؟", "بمن يذكّرك؟", "أين كان مكانه في بيتكم؟"]
+  }
+}

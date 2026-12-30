@@ -73,3 +73,17 @@ export async function decryptBlob(ciphertext: Blob, key: CryptoKey, aad: string)
   const plaintext = await crypto.subtle.decrypt(params, key, new Uint8Array(frame, ivBytes))
   return new Blob([plaintext])
 }
+
+export function newOwnerToken() {
+  return base64url(crypto.getRandomValues(new Uint8Array(32)))
+}
+
+export async function ownerDigest(token: string) {
+  if (!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(token)) throw new TypeError('Invalid owner token')
+  const raw = Uint8Array.from(atob(token.replaceAll('-', '+').replaceAll('_', '/') + '='), c => c.charCodeAt(0))
+  try {
+    return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', raw)))
+  } finally {
+    raw.fill(0)
+  }
+}
