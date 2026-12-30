@@ -15,7 +15,7 @@ export function pickType(supported: (type: string) => boolean) {
 }
 
 function recorderFor(stream: MediaStream) {
-  const mimeType = pickType(type => MediaRecorder.isTypeSupported(type))
+  const mimeType = pickType(type => MediaRecorder.isTypeSupported?.(type))
   try {
     return new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 96000 })
   } catch {
@@ -167,7 +167,8 @@ export function capture(stream: MediaStream, update: (s: Live) => void, done: (t
       if (activeMs() >= maxMs) finish(t.limit)
       else if (!paused && !stopping) render()
     }, 100)
-    if (document.hidden || track.muted) interrupt()
+    if (track.readyState === 'ended') ended()
+    else if (document.hidden || track.muted) interrupt()
     render()
   } catch (error) {
     dispose()

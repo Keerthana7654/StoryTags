@@ -28,6 +28,7 @@ async function request(path: string, method: string, body?: string | Blob, token
   if (token) headers.set('Authorization', 'Bearer ' + token)
   if (body) headers.set('Content-Type', typeof body === 'string' ? 'application/json' : 'application/octet-stream')
   const response = await fetch(api + path, {
+    signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(120_000) : undefined,
     method, headers, body, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', redirect: 'error',
   })
   if (response.status === 429) throw new StoryError(t.tooMany)
@@ -64,7 +65,7 @@ export function publication(story: Story) {
     progress(t.register)
     const token = await owner()
     const res = await request('/tags', 'POST', JSON.stringify({ photo: Boolean(photo) }), token)
-    const { id, state } = await res.json()
+    const { id, state } = JSON.parse(await (await bounded(res, 2048)).text())
     if (typeof id !== 'string' || !tagId.test(id) || state !== 'DRAFT') throw new StoryError(t.failed)
     progress(t.encrypt)
     const key = await generateKey()

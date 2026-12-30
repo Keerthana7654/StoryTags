@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises'
+import { inflateSync } from 'node:zlib'
+import { PDFDocument, PDFArray, PDFRawStream } from 'pdf-lib'
 import { expect, test, type Page } from '@playwright/test'
 
 const id = '5ac380a7-7d04-4b9c-92a0-d7e32d49981a'
@@ -123,6 +126,17 @@ test('record, recover, publish ciphertext, print and listen in a fresh browser',
   const pdf = await file
   expect(pdf.suggestedFilename()).toBe('StoryTags.pdf')
   expect(await pdf.failure()).toBeNull()
+  const sheet = await PDFDocument.load(await readFile(await pdf.path()))
+  expect(sheet.getPageCount()).toBe(1)
+  const contents = sheet.getPage(0).node.Contents()
+  if (!(contents instanceof PDFArray)) throw new Error('Missing sticker sheet content')
+  const operators = contents.asArray().map(ref => {
+    const stream = sheet.context.lookup(ref, PDFRawStream)
+    return inflateSync(stream.getContents()).toString('ascii')
+  }).join('\n')
+  // A filled PDF rectangle after drawing an image would hide the QR code.
+  expect(operators.match(/\bDo\b/g)).toHaveLength(6)
+  expect(operators).not.toMatch(/\b(?:f|F|B|b)\*?\s/)
   await page.evaluate(() => { window.print = () => document.body.setAttribute('data-print', 'called') })
   await tap('Print stickers')
   await expect(page.locator('body')).toHaveAttribute('data-print', 'called')

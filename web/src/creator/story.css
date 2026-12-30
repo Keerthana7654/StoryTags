@@ -27,7 +27,7 @@ button:not([class]), .remove { text-decoration: underline; text-underline-offset
 :lang(ar), :lang(kn), [dir="auto"] { letter-spacing: normal }
 img { display: block; inline-size: 100% }
 button, input, textarea { font: inherit; color: inherit; accent-color: var(--ink); margin: 0 }
-button, a, summary, .file, .switch, .consent label, .alternatives label, .choices label {
+button, a, .file, .consent label, .alternatives label {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -42,13 +42,11 @@ button, a, summary, .file, .switch, .consent label, .alternatives label, .choice
   text-align: start;
 }
 button:disabled { cursor: default; opacity: .65 }
-summary { list-style: none }
-summary::-webkit-details-marker { display: none }
-:focus-visible, :is(.switch, .file, .choices label, .card):has(:focus-visible) {
+:focus-visible, :is(.file, .card):has(:focus-visible) {
   outline: 3px solid #0054b2;
   outline-offset: 4px;
 }
-.sr, :is(.file, .switch, .choices) input {
+.sr, .file input {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -77,10 +75,10 @@ summary::-webkit-details-marker { display: none }
   background: transparent;
 }
 .primary { background: var(--ink); color: white; font-size: 1.125rem; min-block-size: 3.6rem }
-a:hover, summary:hover { text-decoration: underline }
+a:hover { text-decoration: underline }
 .primary:hover { background: #285747 }
 .secondary:not(:disabled):hover { background: var(--green) }
-.row, .actions, .meta, .alternatives, .choices {
+.row, .actions, .alternatives {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -91,7 +89,7 @@ a:hover, summary:hover { text-decoration: underline }
 .actions { justify-content: space-between }
 .wrap { inline-size: min(100% - 2.5rem, 66rem); margin-inline: auto }
 header { border-bottom: 1px solid var(--line) }
-header .wrap, .brand, .offline, .meta span, .eyebrow, .switch span, .sticker p {
+header .wrap, .brand, .eyebrow, .sticker p {
   display: flex;
   align-items: center;
   gap: .5rem;
@@ -99,8 +97,6 @@ header .wrap, .brand, .offline, .meta span, .eyebrow, .switch span, .sticker p {
 header .wrap { justify-content: space-between; flex-wrap: wrap; padding-block: .7rem }
 .brand { font: bold 1.55rem/1.2 var(--serif); letter-spacing: -.045em; gap: .25rem }
 .brand svg { inline-size: 1.45em; block-size: 1.55em; flex: none }
-header a, .offline { font-size: .94rem }
-.offline { color: #315438 }
 main.wrap { padding-block: 1.65rem 3rem }
 .split, .cards { display: grid; gap: var(--gap) }
 .intro { font-size: 1.1rem; color: var(--muted); margin-block: .55rem 1.55rem; max-inline-size: 46ch }
@@ -113,7 +109,6 @@ small, .tip, article p { display: block; color: var(--muted); font-size: .96rem 
   letter-spacing: .12em;
   margin-block-end: .85rem;
 }
-.meta { gap: 1.25rem; margin-block: 1rem; color: var(--muted) }
 .notice, .consent {
   padding: 1rem;
   border-radius: 1rem;
@@ -197,8 +192,7 @@ small, .tip, article p { display: block; color: var(--muted); font-size: .96rem 
 .memory figcaption { text-align: center; font-size: 1.7rem; font-style: italic; margin: 5% 8% 3%; padding-inline: 5% }
 .memory::after { inset-block-end: -.8rem; inset-inline-end: -9%; inline-size: 22% }
 .stack { display: grid; gap: .5rem }
-.stack > label, .field, .custom { font-size: 1.06rem; font-weight: 600 }
-.field span { font-weight: normal; color: var(--muted) }
+.stack > label { font-size: 1.06rem; font-weight: 600 }
 .stack > label:not(:first-child), .stack fieldset, .stack > button { margin-block-start: .85rem }
 input:is([type=text],[type=search]), textarea {
   background: #fffefa;
@@ -229,7 +223,7 @@ input::placeholder { opacity: 1; color: var(--muted) }
 .card:has(:checked) { border-color: var(--ink) }
 .card span { display: flex; align-items: center; justify-content: space-between; margin-block-end: .65rem }
 .card .icon, .question .icon { color: var(--rust); inline-size: 1.9rem; block-size: 1.9rem }
-input:is([type=radio],[type=checkbox]):not(.switch input, .choices input) { inline-size: 1.4rem; block-size: 1.4rem; flex: none }
+input:is([type=radio],[type=checkbox]) { inline-size: 1.4rem; block-size: 1.4rem; flex: none }
 .alternatives { margin-block-start: .5rem; column-gap: 1.5rem }
 .paper {
   border-radius: 1.25rem;
@@ -247,7 +241,7 @@ input:is([type=radio],[type=checkbox]):not(.switch input, .choices input) { inli
 legend { font-weight: 600; margin-block-end: .5rem }
 legend span, label > span { font-weight: 400; color: var(--muted) }
 textarea { display: block; margin-block: .55rem; font-weight: 400; resize: vertical }
-.full, audio { inline-size: 100% }
+audio { inline-size: 100% }
 audio { margin-top: .5rem }
 input:focus, textarea:focus { border-color: var(--ink) }
 label.file { overflow: hidden }
@@ -268,7 +262,8 @@ input[type=file] { inset: 0; width: 100%; height: 100%; opacity: 0; clip-path: n
 .options button { padding: .65rem 1rem; width: 100%; font-weight: 400; justify-content: start; text-decoration: none }
 .options button:is(:hover,:focus) { background: var(--green); outline-offset: -4px }
 .searchbox .icon { pointer-events: none }
-.searchbox input[type=search] { padding-inline-end: 1rem; direction: ltr; text-align: start }
+.searchbox input[type=search] { padding-inline-end: 1rem }
+.searchbox:has(input:dir(rtl)) .icon { inset-inline-start: auto; inset-inline-end: 1rem }
 .details .stack > .primary { margin-block-start: 1.3rem }
 .memory img { aspect-ratio: 1.2; object-fit: cover }
 .memory:not(.sample) img { object-fit: contain; background: #f6f1e6 }

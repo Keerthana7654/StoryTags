@@ -16,6 +16,9 @@ async function stickers(link: string, title: string) {
   if (!ctx) throw new Error()
   ctx.fillStyle = 'white'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.strokeStyle = '#788375'
+  ctx.lineWidth = 2
+  ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2)
   ctx.drawImage(image, 36, 12)
   ctx.fillStyle = '#183f34'
   ctx.textAlign = 'center'
@@ -32,7 +35,6 @@ async function stickers(link: string, title: string) {
   for (const x of [52, 333]) {
     for (const y of [42, 300, 558]) {
       page.drawImage(sticker, { x, y, width: 210, height: 240 })
-      page.drawRectangle({ x, y, width: 210, height: 240, borderWidth: 0.5 })
     }
   }
   return { qr, pdf: new Blob([new Uint8Array(await pdf.save())], {type: 'application/pdf'}) }
