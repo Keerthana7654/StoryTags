@@ -6,30 +6,6 @@ permissions:
   contents: read
 
 jobs:
-  lockfile:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: Resolve approved creator packages for the lockfile
-        run: |
-          cp package-lock.json ../previous-lock.json
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          node <<'NODE'
-          const before = require('../previous-lock.json').packages
-          const after = require('./package-lock.json').packages
-          for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
-            if (JSON.stringify(before[name]) !== JSON.stringify(after[name])) {
-              console.log('LOCKENTRY ' + JSON.stringify([name, after[name] ?? null]))
-            }
-          }
-          console.log('LOCKCOUNT ' + Object.keys(after).length)
-          NODE
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -42,20 +18,6 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Resolve approved creator packages for the lockfile
-        run: |
-          cp package-lock.json ../previous-lock.json
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          node <<'NODE'
-          const before = require('../previous-lock.json').packages
-          const after = require('./package-lock.json').packages
-          for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
-            if (JSON.stringify(before[name]) !== JSON.stringify(after[name])) {
-              console.log('LOCKENTRY ' + JSON.stringify([name, after[name] ?? null]))
-            }
-          }
-          console.log('LOCKCOUNT ' + Object.keys(after).length)
-          NODE
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
